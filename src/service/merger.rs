@@ -217,8 +217,11 @@ pub fn merge(
 fn append_obsolete(obsolete: &mut Vec<String>, entry: &MessageEntry) {
     // Translator comments come first for context.
     for comment in &entry.translator_comment {
-        for line in comment.lines() {
-            obsolete.push(format!("#~ # {line}"));
+        for line in crate::service::serializer::comment_lines(comment) {
+            obsolete.push(format!(
+                "#~ {}",
+                crate::service::serializer::translator_comment_line(line)
+            ));
         }
     }
     if !entry.flags.is_empty() {

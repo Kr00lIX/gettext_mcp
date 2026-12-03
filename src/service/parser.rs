@@ -61,6 +61,22 @@ fn classify_line(line: &str) -> LineType {
     }
 }
 
+/// The text of a `#` translator-comment line: the part after `#` and one
+/// separating space. When that part is (after any spaces) itself a `#`
+/// — Elixir's `##` header lines, a bare `##`, or `# ## x` — it is kept
+/// verbatim, spaces included, so the serializer writes the line back
+/// unchanged ([`translator_comment_line`] is the inverse).
+///
+/// [`translator_comment_line`]: crate::service::serializer::translator_comment_line
+fn translator_comment_text(line: &str) -> String {
+    let rest = line[1..].trim_end();
+    if rest.trim_start().starts_with('#') {
+        rest.to_string()
+    } else {
+        rest.strip_prefix(' ').unwrap_or(rest).to_string()
+    }
+}
+
 /// Strip the keyword (msgid/msgstr/...) and surrounding quotes from
 /// `keyword "value"`, then unescape PO escapes in the value.
 fn parse_string_literal(line: &str) -> String {
@@ -114,7 +130,7 @@ pub fn parse_po(content: &str) -> Result<GettextFile, GettextError> {
             LineType::TranslatorComment => {
                 current_entry
                     .translator_comment
-                    .push(line[1..].trim().to_string());
+                    .push(translator_comment_text(line));
             }
             LineType::ExtractedComment => {
                 current_entry

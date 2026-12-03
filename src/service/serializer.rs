@@ -55,15 +55,35 @@ fn write_quoted(output: &mut String, keyword: &str, value: &str) {
     }
 }
 
+/// One translator-comment line as written to disk: `# text`, or `#text`
+/// when the text is empty or (after any spaces) starts with `#` — the
+/// parser's inverse, so `#`, `##` and `# ## x` lines round-trip unchanged.
+pub(crate) fn translator_comment_line(text: &str) -> String {
+    if text.is_empty() || text.trim_start().starts_with('#') {
+        format!("#{text}")
+    } else {
+        format!("# {text}")
+    }
+}
+
+/// The lines of a stored translator comment; an empty comment (a bare `#`
+/// line) is one empty line, not none.
+pub(crate) fn comment_lines(comment: &str) -> Vec<&str> {
+    if comment.is_empty() {
+        vec![""]
+    } else {
+        comment.lines().collect()
+    }
+}
+
 /// Serialize a PO file back to its on-disk text form.
 pub fn serialize_po(file: &GettextFile) -> String {
     let mut output = String::new();
 
     for ((msgid, msgctxt), entry) in &file.entries {
         for comment in &entry.translator_comment {
-            for line in comment.lines() {
-                output.push_str("# ");
-                output.push_str(line);
+            for line in comment_lines(comment) {
+                output.push_str(&translator_comment_line(line));
                 output.push('\n');
             }
         }
@@ -249,6 +269,50 @@ mod tests {
         assert!(entry.flags.contains(&"fuzzy".to_string()));
         assert!(entry.flags.contains(&"c-format".to_string()));
         assert_eq!(entry.previous_msgid, Some("Old Hello".into()));
+    }
+
+    #[test]
+    fn roundtrip_keeps_elixir_double_hash_header_byte_for_byte() {
+        // `mix gettext.extract` writes `##` header comments and a bare `#`;
+        // they used to come back as `# #` and `# ` (issue: header corrupted
+        // by every upsert).
+        let src = "## This file is a PO Template file.\n\
+                   ##\n\
+                   ## Run \"mix gettext.extract\" to bring this file up to\n\
+                   #\n\
+                   msgid \"\"\n\
+                   msgstr \"\"\n\
+                   \n\
+                   #  two-space indent\n\
+                   #no space\n\
+                   msgid \"Hi\"\n\
+                   msgstr \"\"\n";
+        let parsed = parse_po(src).expect("parse");
+        let header = &parsed.entries[&(String::new(), None)];
+        assert_eq!(
+            header.translator_comment,
+            vec![
+                "# This file is a PO Template file.",
+                "#",
+                "# Run \"mix gettext.extract\" to bring this file up to",
+                "",
+            ]
+        );
+        let hi = &parsed.entries[&("Hi".to_string(), None)];
+        assert_eq!(hi.translator_comment, vec![" two-space indent", "no space"]);
+
+        let out = serialize_po(&parsed);
+        assert!(out.starts_with(
+            "## This file is a PO Template file.\n##\n## Run \"mix gettext.extract\" to bring this file up to\n#\nmsgid \"\"\n"
+        ));
+        assert!(out.contains("#  two-space indent\n# no space\n"));
+
+        // A line already damaged to `# ##` is kept as it is, not turned
+        // into `###`.
+        let damaged = "# ## to merge\n#  #x\nmsgid \"\"\nmsgstr \"\"\n";
+        let out = serialize_po(&parse_po(damaged).expect("parse"));
+        assert!(out.starts_with(damaged), "{out}");
+        assert_eq!(serialize_po(&parse_po(&out).expect("reparse")), out);
     }
 
     #[test]
